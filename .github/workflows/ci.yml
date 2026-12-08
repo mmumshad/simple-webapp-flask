@@ -1,0 +1,96 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  application-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run application tests
+        run: python -m pytest -v
+
+      - name: Build Docker image
+        run: docker build -t flask-app:test .
+
+      - name: Test Docker container
+        run: |
+          docker run -d --name flask-test -p 5000:5000 flask-app:test
+          curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://localhost:5000/health
+
+      - name: Cleanup container
+        if: always()
+        run: docker rm -f flask-test || true
+
+  terraform-validation:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform
+        run: terraform init -backend=false
+
+      - name: Validate Terraform
+        run: terraform validate
+
+  terraform-plan:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: terraform-validation
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Authenticate to AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Initialize Terraform
+        run: terraform init
+
+      - name: Generate Terraform plan
+        run: terraform plan -no-color
+
