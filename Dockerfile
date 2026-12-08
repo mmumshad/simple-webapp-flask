@@ -1,10 +1,19 @@
-FROM ubuntu
+FROM python:3.12-slim
 
-RUN apt-get update
-RUN apt-get install -y python3-flask
+WORKDIR /app
 
-COPY app.py /opt/app.py
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-ENV FLASK_APP=/opt/app.py
+RUN useradd --create-home appuser
 
-ENTRYPOINT ["flask", "run", "--host=0.0.0.0"]
+COPY --chown=appuser:appuser app.py .
+
+USER appuser
+
+EXPOSE 5000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"
+
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--access-logfile", "-", "--error-logfile", "-", "app:app"]
